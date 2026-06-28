@@ -1,38 +1,52 @@
 services:
 
-  ollama:
-    image: ollama/ollama:latest
-    container_name: ollama
+  vllm:
+    image: vllm/vllm-openai:latest
+    container_name: vllm
     ports:
-      - "11434:11434"
+      - "8001:8000"
     volumes:
-      - ollama_data:/root/.ollama
-    # no healthcheck — ollama manages itself
-
-  ollama-pull:
-    image: ollama/ollama:latest
-    container_name: ollama-pull
-    depends_on:
-      - ollama          # ← no condition, just wait for container to start
-    entrypoint: >
-      sh -c "sleep 5 && OLLAMA_HOST=http://ollama:11434 ollama pull llama3.2"
-    restart: "no"
+      - vllm_models:/root/.cache/huggingface
+    environment:
+      - HF_HOME=/root/.cache/huggingface
+    command: >
+      --model Qwen/Qwen2.5-3B-Instruct
+      --api-key EMPTY
+      --gpu-memory-utilization 0.85
+      --max-model-len 2048
+      --dtype float16
+      --enforce-eager
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+    restart: unless-stopped
 
   backend:
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: backend/Dockerfile
     container_name: backend
     ports:
       - "8000:8000"
     environment:
-      - APP_ENV=development
-      - OLLAMA_BASE_URL=http://ollama:11434
-      - OLLAMA_MODEL=llama3.2
-      - CHECKPOINTER_TYPE=memory
+      - APP_ENV=production
       - ALLOWED_ORIGINS=["http://localhost:3000"]
+    volumes:
+      - ./docs:/app/docs
+      - ./chroma_db:/app/chroma_db
     depends_on:
-      - ollama          # ← no condition
+      vllm:
+        condition: service_healthy
     restart: unless-stopped
 
   frontend:
@@ -47,4 +61,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  ollama_data:
+  vllm_models:
